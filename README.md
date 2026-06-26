@@ -9,8 +9,9 @@ less hand-holding.
 At the end of a session (or a workday/week), invoke the `retrospect` skill to:
 
 1. Mine your Claude Code transcripts for a date range across all projects (or one repo)
-2. Surface the high-signal moments — corrections, standing directives ("always…", "never…"),
-   tool errors, denied actions, and repeated workflows
+2. Fingerprint each session with an LLM pass, then cluster the fingerprints to surface the
+   high-value signals — corrections you made, friction that wasted effort, standing preferences, and
+   repeated multi-step workflows worth packaging as a skill
 3. Generalize each into a reusable lesson, dedup against what you already have, and tier it by
    confidence
 4. Propose concrete edits — routed to the right home: a memory file, global `CLAUDE.md`, a
@@ -34,22 +35,27 @@ and its arbitrary-time-window ergonomics.
 
 ## How it works
 
-The bundled `bin/extract-sessions.py` reads
-`~/.claude/projects/<encoded-cwd>/<session>.jsonl` transcripts, keeps the turns inside the requested
-date range, and prints a compact, tagged digest. The skill then reasons over that digest, compares it
-against your existing `~/.claude/CLAUDE.md`, file-based memory (`MEMORY.md` + entries), and installed
-skills, and presents proposals for your approval.
+Detecting "the same multi-step workflow, repeated" is a semantic judgement, so the work is a
+**map-reduce over an LLM** (the same shape the sibling harvest-annotate plugin uses):
 
-Signal tags in the digest:
+- **Map** — `bin/extract-sessions.py` reads `~/.claude/projects/<encoded-cwd>/<session>.jsonl`
+  transcripts, keeps the turns inside the requested date range, and for each session makes one
+  `claude -p` call (concurrent, `haiku` by default) that emits a compact **fingerprint** block.
+- **Reduce** — the skill clusters the fingerprints across sessions, compares candidates against your
+  existing `~/.claude/CLAUDE.md`, file-based memory (`MEMORY.md` + entries), and installed skills,
+  and presents proposals for your approval.
 
-| Tag | Meaning |
+Each fingerprint block has five fields, in value order:
+
+| Field | Meaning |
 |---|---|
-| `PROMPT` | A human-typed prompt |
-| `CORRECTION` | You pushed back on what Claude did (highest signal) |
-| `DIRECTIVE` | A standing instruction — always/never/remember/prefer |
-| `FRICTION:error` | A tool error |
-| `FRICTION:denied` | A denied or interrupted tool call |
-| `FRICTION:repeat` | A command run 3+ times identically |
+| `INTENT` | What the user was ultimately trying to accomplish (a context anchor) |
+| `CORRECTIONS` | Every push-back/redirect (explicit or implicit), with a verbatim quote and what triggered it — highest-value signal |
+| `FRICTION` | Anything that wasted effort or went wrong, regardless of how it'd be fixed (not pre-judged as a skill) |
+| `PREFERENCES` | Standing always/never/prefer rules the user stated, with verbatim quotes |
+| `WORKFLOW` | The work as a generic arrow-joined verb sequence — the field clustered across sessions to spot skill candidates |
+
+The `claude` CLI must be on PATH; `--llm-model` and `--llm-concurrency` tune the pass.
 
 ## Installation
 
@@ -62,6 +68,7 @@ Signal tags in the digest:
 
 - **Claude Code** with plugin support
 - **Python 3** (ships with macOS; no third-party packages)
+- The **`claude` CLI on PATH** — the extractor shells out to it for the per-session fingerprint pass
 
 ## Design notes
 
