@@ -1,0 +1,5 @@
+{
+  "name": "retrospect",
+  "version": "1.0.0",
+  "description": "Review recent Claude Code sessions and propose improvements to global instructions, memory, and skills"
+}
