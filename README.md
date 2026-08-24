@@ -15,7 +15,7 @@ At the end of a session (or a workday/week), invoke the `retrospect` skill to:
 3. Generalize each into a reusable lesson, dedup against what you already have, and tier it by
    confidence
 4. Propose concrete edits — routed to the right home: a memory file, global `CLAUDE.md`, a
-   project `CLAUDE.md`, or a brand-new skill
+   project `CLAUDE.md`, a path-/tool-scoped conventions doc injected by a hook, or a brand-new skill
 5. Apply only what you approve. It never commits to git — you do that yourself.
 
 It mirrors the [harvest-annotate-plugin](https://github.com/tmikoss/harvest-annotate-plugin) layout
@@ -39,8 +39,10 @@ Detecting "the same multi-step workflow, repeated" is a semantic judgement, so t
 **map-reduce over an LLM** (the same shape the sibling harvest-annotate plugin uses):
 
 - **Map** — `bin/extract-sessions.py` reads `~/.claude/projects/<encoded-cwd>/<session>.jsonl`
-  transcripts, keeps the turns inside the requested date range, and for each session makes one
-  `claude -p` call (concurrent, `haiku` by default) that emits a compact **fingerprint** block.
+  transcripts, keeps the turns inside the requested date range, and writes one trimmed transcript
+  file per session (no LLM calls). The skill then dispatches one **fingerprint subagent** per
+  session (concurrent, `haiku`) inside the interactive session — no `claude -p`, so the pass is
+  covered by your normal Claude Code usage — and each emits a compact **fingerprint** block.
 - **Reduce** — the skill clusters the fingerprints across sessions, compares candidates against your
   existing `~/.claude/CLAUDE.md`, file-based memory (`MEMORY.md` + entries), and installed skills,
   and presents proposals for your approval.
@@ -55,7 +57,8 @@ Each fingerprint block has five fields, in value order:
 | `PREFERENCES` | Standing always/never/prefer rules the user stated, with verbatim quotes |
 | `WORKFLOW` | The work as a generic arrow-joined verb sequence — the field clustered across sessions to spot skill candidates |
 
-The `claude` CLI must be on PATH; `--llm-model` and `--llm-concurrency` tune the pass.
+The fingerprint pass runs as skill-dispatched subagents, so nothing beyond Claude Code itself is
+required.
 
 ## Installation
 
@@ -68,7 +71,6 @@ The `claude` CLI must be on PATH; `--llm-model` and `--llm-concurrency` tune the
 
 - **Claude Code** with plugin support
 - **Python 3** (ships with macOS; no third-party packages)
-- The **`claude` CLI on PATH** — the extractor shells out to it for the per-session fingerprint pass
 
 ## Design notes
 
@@ -79,7 +81,8 @@ writes learnings **into skill files**, often auto-committing. This plugin differ
 
 - **One run covers an arbitrary window across all projects**, not a single transcript.
 - **Each lesson is routed to its real home** — global/project `CLAUDE.md`, the file-based memory
-  store, or a new skill — instead of being stuffed into a skill file.
+  store, a path-/tool-scoped conventions doc injected by a hook, or a new skill — instead of being
+  stuffed into a skill file.
 - **No auto-commit.** Every change is left in the working tree for you to review and commit.
 
 It borrows their good ideas — confidence tiers and cross-learning contradiction checks.

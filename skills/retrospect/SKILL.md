@@ -31,18 +31,41 @@ Interpret the arguments into `--from` and `--to` (YYYY-MM-DD):
 If the arguments contain `--repo PATH`, pass it through to scope the review to a single project.
 Otherwise the review spans all projects.
 
-## Phase 1: Extract the digest (the map step)
+## Phase 1: Extract transcripts and fingerprint them (the map step)
 
-Run the extractor for the determined range:
+Run the extractor for the determined range, pointing `--out-dir` at the session scratchpad
+directory listed in your system prompt:
 ```bash
-${CLAUDE_SKILL_DIR}/../../bin/extract-sessions.py --from <FROM> --to <TO> [--repo <PATH>]
+${CLAUDE_SKILL_DIR}/../../bin/extract-sessions.py --from <FROM> --to <TO> [--repo <PATH>] --out-dir <SCRATCHPAD>/transcripts
 ```
 
-The extractor does **not** judge anything itself — what's worth learning from a session (a
-correction, a friction point, a standing preference, a repeatable workflow) is a semantic call only
-an LLM makes. So it runs a **map** step: for each in-range session it makes one `claude -p` call
-(concurrent, `haiku` by default) that reads the trimmed transcript and emits a compact
-**fingerprint** block of the high-value signals, under its `## <project>` / `### session …` headers:
+The extractor makes **no LLM calls** and judges nothing. It enumerates the in-range sessions, trims
+each transcript cheaply (noise stripped, long messages truncated, the middle of huge sessions
+elided), writes one transcript file per session, and prints an **index**: `## <project>` /
+`### session …` headers with metadata and each session's transcript path. Sessions with fewer than
+`--min-turns` human turns (default 2 — spawned agent runs leave one-turn transcript shells with
+nothing to learn) and sessions with empty transcripts are listed but get no transcript file.
+
+What's worth learning from a session (a correction, a friction point, a standing preference, a
+repeatable workflow) is a semantic call only an LLM makes — so **you** run the map step, with
+subagents. First seed a **digest file** at `<SCRATCHPAD>/digest.md` with the index the extractor
+printed. Then dispatch **one fingerprint subagent per transcript file** via the Task tool, using
+the `haiku` model (the task is extraction, not reasoning) — in **waves of ~10 Task calls per
+message** so they run concurrently without flooding the session. Each agent's prompt:
+
+> Read the instructions in `${CLAUDE_SKILL_DIR}/fingerprint-prompt.md` and follow them exactly
+> against the transcript file `<PATH>`. Your final message must be ONLY the fingerprint block those
+> instructions define — no preamble, no commentary.
+
+After each wave, `Edit` the returned fingerprint blocks into the digest file, each under its
+session's `### session …` header. If an agent fails or returns something that isn't the block
+format, retry it once; if it fails again, record `(fingerprint unavailable)` for that session and
+move on. Sessions the index marked skipped or empty get no agent.
+
+The digest file is the durable product of this phase — Phase 2 works from it (and can `grep` it),
+and it survives context compaction on a long run.
+
+Each fingerprint block carries the high-value signals:
 
 - `INTENT:` — what the user was ultimately trying to accomplish (one line; a context anchor).
 - `CORRECTIONS:` — every push-back, redirect, or sign of dissatisfaction (explicit *or* implicit),
@@ -54,36 +77,34 @@ an LLM makes. So it runs a **map** step: for each in-range session it makes one 
 - `WORKFLOW:` — the work as a generic arrow-joined verb sequence, abstract enough to cluster across
   repos. The field for detecting a repeated workflow worth a skill.
 
-Large output is saved to a file by the harness; note that path so you can `grep` it below.
+Fingerprint **every eligible session in the window** (the waves keep it fast), so the digest is
+always complete — no paging, nothing to stitch together.
 
-The extractor fingerprints **every session in the window** in one run (concurrency-bounded), so the
-digest is always complete — no paging, nothing to stitch together.
-
-Flags: `--repo PATH` scopes to one project; `--llm-model NAME` (default `haiku`) and
-`--llm-concurrency N` tune the pass; `--max-sessions N` (default 200) is only a **runaway guard** —
-each session is a paid `claude -p` call, so the run aborts rather than silently fire hundreds of
-calls on an accidentally huge range. The `claude` CLI must be on PATH; without it the extractor
-errors out (the pass is the whole point — there is no regex fallback).
+Flags: `--repo PATH` scopes to one project; `--min-turns N` (default 2) skips trivial sessions;
+`--max-sessions N` (default 200) is only a **runaway guard** — each eligible session becomes one
+subagent, so the run aborts rather than silently set up hundreds of dispatches on an accidentally
+huge range.
 
 If there are no sessions in range, tell the user there was nothing to review and stop.
 
-**If the extractor aborts on the `--max-sessions` guard**, the window is large (one LLM call per
-session — a big window takes a few minutes). Either **narrow the date range**, or re-run with
+**If the extractor aborts on the `--max-sessions` guard**, the window is large (one subagent per
+session — a big window takes a while). Either **narrow the date range**, or re-run with
 `--max-sessions` raised to the count it reported to fingerprint them all. Don't raise it blindly on a
-huge all-projects range without telling the user it's a sizeable batch of calls.
+huge all-projects range without telling the user it's a sizeable batch of agents.
 
 **If the fingerprints read thin** — `CORRECTIONS`/`FRICTION` mostly "none" in sessions you remember
-being bumpy, or `WORKFLOW` lines too vague to cluster — re-run with `--llm-model sonnet`; haiku can
-under-report implicit corrections and nuanced friction.
+being bumpy, or `WORKFLOW` lines too vague to cluster — re-dispatch those sessions' agents with the
+`sonnet` model; haiku can under-report implicit corrections and nuanced friction.
 
 For a genuinely huge window (many projects), dispatch one subagent **per project** via the Task tool
-to cluster that project's fingerprints into candidates so your main context stays lean. For a small
-window, analyze the digest directly.
+to cluster that project's fingerprints into candidates so your main context stays lean — point each
+at the digest file path and its project's `## <project>` header. For a small window, analyze the
+digest directly.
 
 ## Phase 2: Cluster, load current state, dedup, and tier (the reduce step)
 
-**First, reduce the fingerprints into candidates.** Read across all sessions and group the signals —
-most of the value is in the aggregate, where a one-off becomes a pattern. Work the signal types in
+**First, reduce the fingerprints into candidates.** Read the digest file across all sessions and
+group the signals — most of the value is in the aggregate, where a one-off becomes a pattern. Work the signal types in
 value order:
 
 - **Correction candidates (highest value)** — collect every `CORRECTIONS` line; each generalizes
@@ -106,6 +127,11 @@ Before proposing anything, load what already exists so you don't duplicate or co
 - File-based memory: the memory directory and its `MEMORY.md` index for this session (the memory
   system surfaced in your context). Read `MEMORY.md`, then any entries that look related.
 - Existing skills: list `~/.claude/skills/`.
+- Scoped conventions docs and their dispatcher: list `~/.claude/conventions/` and read the `case`
+  arms in `~/.claude/conventions/dispatch.sh` (a `PostToolUse` hook in `~/.claude/settings.json` runs
+  it). Each arm maps a file glob to a doc injected as context once per session when a matching file is
+  touched — so a path-/tool-scoped rule may already live here rather than in any CLAUDE.md. Check the
+  docs **and** the dispatcher's arms before proposing a new scoped rule.
 - For a repo-specific candidate: that repo's `CLAUDE.md`, if any.
 
 Then, for each candidate:
@@ -138,15 +164,17 @@ Then, for each candidate:
    - **Per-project CLAUDE.md** — a rule that only makes sense inside one repo.
    - **New skill** — a repeated multi-step workflow worth packaging. Offer to invoke the
      `superpowers:writing-skills` skill to author it properly.
-   - **settings.json hook** — a rule that should apply only conditionally, or be injected
-     automatically (language-, tool-, or path-scoped guidance), where a global CLAUDE.md entry would
-     pollute unrelated work. Route it to a hook via the `update-config` skill (e.g. a PostToolUse
-     hook that injects the rule only when a matching file is touched).
+   - **Scoped conventions doc** — guidance that should apply only when a particular kind of
+     file is touched (a language like `*.ts`, a tool, a filename like `Gemfile`), where a global
+     CLAUDE.md entry would pollute unrelated work. The mechanism is a markdown file at
+     `~/.claude/conventions/<topic>.md` dispatched by `~/.claude/conventions/dispatch.sh`, a
+     `PostToolUse` hook that maps the touched file to its doc(s) via a `case` block and injects each
+     **once per session**. Prefer this over a global rule for anything language-/tool-/path-scoped.
 
    **Scope before routing to global.** A rule that applies only to one language, tool, or path does
-   **not** belong in global CLAUDE.md. Prefer a per-project CLAUDE.md or a scoped hook. Treat
-   "where/how to store this" as a real decision — when it isn't obvious, offer the user the scoping
-   options rather than defaulting to global.
+   **not** belong in global CLAUDE.md. Prefer a per-project CLAUDE.md or a scoped conventions doc +
+   hook. Treat "where/how to store this" as a real decision — when it isn't obvious, offer the user
+   the scoping options rather than defaulting to global.
 
 ## Phase 3: Review and apply, one item at a time
 
@@ -178,6 +206,17 @@ When the user approves an item, apply it right away, then continue to the next i
   `metadata.type`), then add its one-line pointer to `MEMORY.md`. If an existing file overlaps,
   update it instead of creating a duplicate.
 - **Global / per-project CLAUDE.md** — `Edit` a minimal addition under the appropriate section.
+- **Scoped conventions doc** — two steps:
+  1. `Write` the guidance to `~/.claude/conventions/<topic>.md`.
+  2. Add one arm to `~/.claude/conventions/dispatch.sh`:
+     `case "$f" in <glob>) docs="$docs <topic>.md";; esac` (mirror the existing arms). The hook runs
+     every arm, so `settings.json` needs no edit.
+  - **If `~/.claude/conventions/dispatch.sh` doesn't exist:** copy the template from
+    `${CLAUDE_SKILL_DIR}/../../bin/conventions-dispatch.sh` to `~/.claude/conventions/dispatch.sh`
+    (`chmod +x`), then add the hook to `~/.claude/settings.json` under a `PostToolUse` matcher
+    `Read|Edit|Write`: `{"type":"command","command":"bash
+    ~/.claude/conventions/dispatch.sh","timeout":5,"statusMessage":"Loading conventions"}`. Validate
+    with `jq empty` after editing.
 - **New skill** — scaffold `skills/<name>/SKILL.md` (use `superpowers:writing-skills` if available).
 
 Do **not** create a git commit. Leave all changes in the working tree for the user to review and
