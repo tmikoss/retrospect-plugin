@@ -3,8 +3,9 @@
 #
 # Lives at ~/.claude/conventions/dispatch.sh, run by a PostToolUse hook (matcher
 # Read|Edit|Write). On every Read/Edit/Write it maps the touched file to its
-# conventions doc(s) via the case block below and emits them as additionalContext,
-# once per session per doc.
+# conventions doc(s) via the case block below and emits them as additionalContext.
+# Each doc injects at most once per TTL window per session, so long sessions get
+# the conventions again after the context drifts.
 #
 # Add a convention: drop the doc in ~/.claude/conventions/ and add one `case`
 # arm to the map below, modeled on the commented-out samples.
@@ -22,9 +23,14 @@ docs=""
 
 sid=$(printf '%s' "$input" | jq -r '.session_id // "x"')
 out=""
+TTL=900                                 # a doc re-injects after this many seconds
+
 for d in $docs; do
-  m="/tmp/claude-conv-$sid-$d"          # once-per-session, per doc
-  [ -f "$m" ] && continue
+  m="/tmp/claude-conv-$sid-$d"          # per session, per doc
+  if [ -f "$m" ]; then
+    mtime=$(stat -f %m "$m" 2>/dev/null || echo 0)
+    [ $(( $(date +%s) - mtime )) -lt "$TTL" ] && continue
+  fi
   touch "$m"
   body=$(cat "$HOME/.claude/conventions/$d" 2>/dev/null) || continue
   out="$out$body"$'\n\n'

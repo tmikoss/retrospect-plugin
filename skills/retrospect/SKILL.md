@@ -129,8 +129,9 @@ Before proposing anything, load what already exists so you don't duplicate or co
 - Existing skills: list `~/.claude/skills/`.
 - Scoped conventions docs and their dispatcher: list `~/.claude/conventions/` and read the `case`
   arms in `~/.claude/conventions/dispatch.sh` (a `PostToolUse` hook in `~/.claude/settings.json` runs
-  it). Each arm maps a file glob to a doc injected as context once per session when a matching file is
-  touched — so a path-/tool-scoped rule may already live here rather than in any CLAUDE.md. Check the
+  it). Each arm maps a file glob to a doc injected as context when a matching file is touched (at
+  most once per TTL window per session) — so a path-/tool-scoped rule may already live here rather
+  than in any CLAUDE.md. Check the
   docs **and** the dispatcher's arms before proposing a new scoped rule.
 - For a repo-specific candidate: that repo's `CLAUDE.md`, if any.
 
@@ -169,7 +170,8 @@ Then, for each candidate:
      CLAUDE.md entry would pollute unrelated work. The mechanism is a markdown file at
      `~/.claude/conventions/<topic>.md` dispatched by `~/.claude/conventions/dispatch.sh`, a
      `PostToolUse` hook that maps the touched file to its doc(s) via a `case` block and injects each
-     **once per session**. Prefer this over a global rule for anything language-/tool-/path-scoped.
+     **at most once per TTL window per session** (so long sessions see the doc again). Prefer this
+     over a global rule for anything language-/tool-/path-scoped.
 
    **Scope before routing to global.** A rule that applies only to one language, tool, or path does
    **not** belong in global CLAUDE.md. Prefer a per-project CLAUDE.md or a scoped conventions doc +
