@@ -188,12 +188,20 @@ MEDIUM, then LOW). For each item:
    - a header with the item number, total count, target file, and tier (e.g. `Item 2/7 · ~/.claude/CLAUDE.md · HIGH`),
    - the **evidence** (project + a short quote from the digest),
    - the **reasoning** (the generalized lesson, and why it routes to this target),
-   - the **proposed change** as a concrete diff or full draft of the text to add/edit.
+   - the **proposed change** as a concrete diff or full draft of the text to add/edit, in a fenced
+     code block.
+
+   The proposal — including the full fenced diff/draft — must be **printed as a plain text message
+   before the `AskUserQuestion` call**. Never put the proposed text only inside the question or
+   option fields: the question UI truncates long text, and the user must be able to read the exact
+   text they are approving.
 2. **Ask confirmation for that one item** with `AskUserQuestion` (single-select, not multiSelect),
    offering: **Apply**, **Skip**, **Edit** (revise wording/target before applying). Surface any
    contradiction with an existing rule here and let the user resolve it.
 3. **Act immediately** on the answer (see Phase 4) before moving to the next item.
-   - If **Edit**, revise per the user's input, re-present the updated proposal, and confirm again.
+   - If **Edit**, revise per the user's input, then **print the full revised draft** (the complete
+     text, not a summary of what changed) and confirm again with `AskUserQuestion`. Never re-ask on
+     a revised item before its full revised text has been printed.
    - If the user accepts the *content* but raises a question about scope, target, or mechanism
      (e.g. "good rule, but only for TypeScript"), **don't re-confirm the content** — resolve only the
      open question (global vs per-project vs hook, wording, etc.), then apply.
