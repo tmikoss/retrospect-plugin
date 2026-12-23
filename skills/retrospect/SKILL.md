@@ -198,6 +198,9 @@ MEDIUM, then LOW). For each item:
 2. **Ask confirmation for that one item** with `AskUserQuestion` (single-select, not multiSelect),
    offering: **Apply**, **Skip**, **Edit** (revise wording/target before applying). Surface any
    contradiction with an existing rule here and let the user resolve it.
+   The dialog can hide the text that you printed before it, so the question must stand on its own.
+   Name the target file, and repeat the exact text to add when it is short. When it is long,
+   summarize every rule that it adds or removes. Never write "as shown above".
 3. **Act immediately** on the answer (see Phase 4) before moving to the next item.
    - If **Edit**, revise per the user's input, then **print the full revised draft** (the complete
      text, not a summary of what changed) and confirm again with `AskUserQuestion`. Never re-ask on
